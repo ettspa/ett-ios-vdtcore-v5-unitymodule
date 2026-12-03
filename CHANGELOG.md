@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `scripts/patch_unity_export.py` to patch Unity exports reproducibly
 
 ### Changed
-- Updated to the Unity 6000.0.58f2 export (Data/level2 scene fixed, AR button now shown)
+- Updated to the Unity 6000.0.58f2 export (Data/level2 scene fixed, AR button now shown, iOS 27 fix included)
 - `frameworkBuild.sh` rewritten: builds device + simulator, validates, signs and computes the checksum
 - Minimum deployment target is now iOS 15.0
 
