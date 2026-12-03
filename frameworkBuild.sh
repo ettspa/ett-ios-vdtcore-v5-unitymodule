@@ -99,18 +99,19 @@ add_private_modulemap "$SIM_ARCHIVE"
 
 DEVICE_FW="$DEVICE_ARCHIVE/Products/Library/Frameworks/UnityFramework.framework"
 SIM_FW="$SIM_ARCHIVE/Products/Library/Frameworks/UnityFramework.framework"
+DEVICE_DSYM="$DEVICE_ARCHIVE/dSYMs/UnityFramework.framework.dSYM"
 XCFW="$EXPORT_PATH/UnityFramework.xcframework"
 ZIP="$EXPORT_PATH/UnityFramework.xcframework.zip"
 
 step "Creating xcframework"
 xcodebuild -create-xcframework \
   -framework "$DEVICE_FW" \
+  -debug-symbols "$DEVICE_DSYM" \
   -framework "$SIM_FW" \
   -output "$XCFW" || die "create-xcframework failed"
 
-# Debug symbols: device only (the simulator dSYM is ~720 MB).
-cp -R "$DEVICE_ARCHIVE/dSYMs/UnityFramework.framework.dSYM" \
-      "$XCFW/ios-arm64/UnityFramework.framework.dSYM"
+# Debug symbols: device only (the simulator dSYM is ~720 MB). Passed via -debug-symbols so that
+# the xcframework Info.plist declares DebugSymbolsPath and Xcode copies the dSYM into app archives.
 
 step "Validating"
 DEVICE_SLICE="$XCFW/ios-arm64/UnityFramework.framework"
@@ -132,6 +133,13 @@ check_slice() { # <slice> <expected platform>
 }
 check_slice "$DEVICE_SLICE" IOS
 check_slice "$SIM_SLICE" IOSSIMULATOR
+
+DEVICE_UUID="$(dwarfdump -u "$DEVICE_SLICE/UnityFramework" | awk '{print $2}')"
+DSYM_UUID="$(dwarfdump -u "$XCFW/ios-arm64/dSYMs/UnityFramework.framework.dSYM" | awk '{print $2}')"
+[ -n "$DEVICE_UUID" ] && [ "$DEVICE_UUID" = "$DSYM_UUID" ] \
+  || die "device dSYM UUID ($DSYM_UUID) does not match binary UUID ($DEVICE_UUID)"
+grep -q DebugSymbolsPath "$XCFW/Info.plist" || die "xcframework Info.plist does not declare DebugSymbolsPath"
+echo "ok: device dSYM matches binary ($DEVICE_UUID) and is declared in Info.plist"
 
 echo "Checking exported symbols of simulator slice (nm is slow, timeout ${NM_TIMEOUT_SECONDS}s)..."
 EXPORTED="$WORK/exported-symbols.txt"

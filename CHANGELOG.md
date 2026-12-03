@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [5.3.1] - 2026-12-03
+
+### Fixed
+- `UnityFramework.xcframework` now declares the device dSYM (`DebugSymbolsPath`), so Xcode includes it in app archives (fixes "The archive did not include a dSYM for the UnityFramework.framework")
+
+### Changed
+- `frameworkBuild.sh` passes the dSYM via `-debug-symbols` and validates that its UUID matches the binary
+
+---
+
 ## [5.3.0] - 2026-12-03
 
 ### Added
@@ -24,5 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+[5.3.1]: https://github.com/ettspa/ett-ios-vdtcore-v5-unitymodule/compare/5.3.0...5.3.1
 [5.3.0]: https://github.com/ettspa/ett-ios-vdtcore-v5-unitymodule/compare/5.2.1...5.3.0
 [5.2.1]: https://github.com/ettspa/ett-ios-vdtcore-v5-unitymodule/releases/tag/5.2.1

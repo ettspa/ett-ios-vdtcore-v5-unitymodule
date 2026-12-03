@@ -19,8 +19,8 @@ let package = Package(
             dependencies: ["UnityFramework"]
         ),
         .binaryTarget(name: "UnityFramework",
-                      url: "https://github.com/ettspa/ett-ios-vdtcore-v5-unitymodule/releases/download/5.3.0/UnityFramework.xcframework.zip",
-                      checksum: "2e96c3c6f9c61326dd2666933cab9cc3b237df568d16dedce56d466e2575494e"),
+                      url: "https://github.com/ettspa/ett-ios-vdtcore-v5-unitymodule/releases/download/5.3.1/UnityFramework.xcframework.zip",
+                      checksum: "b273055544f8b05febbd1e73357f9724a4144a60598a41e44c51c24c67732018"),
 
     ]
 )
