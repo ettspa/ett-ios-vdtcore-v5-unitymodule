@@ -1,45 +1,158 @@
 #!/bin/bash
+#
+# Builds UnityFramework.xcframework (ios-arm64 + ios-arm64-simulator), signed, zipped, with checksum.
+#
+# Usage: ./frameworkBuild.sh <device-export> <simulator-export>
+#   Each argument is either a Unity iOS export directory or a .zip of it.
+#   Inputs are never modified: they are copied (or extracted) into a fresh work folder.
+#
+# Output: export/<timestamp>/UnityFramework.xcframework(.zip), checksum printed at the end.
 
-EXPORT_PATH="export/$(date +"%d%m%Y_%H%M")"
-ARCHIVE_PATH="$EXPORT_PATH/archive"
+set -euo pipefail
 
-# Creazione della directory di export
-mkdir -p "$EXPORT_PATH"
+SIGN_IDENTITY="${SIGN_IDENTITY:-Apple Distribution: ETT S.p.A. (P553TS97AF)}"
+# Same scheme as 5.2.1: device framework signed Apple Development, xcframework signed ETT Distribution.
+DEV_SIGN_IDENTITY="${DEV_SIGN_IDENTITY:-Apple Development: Marco Mirisola (7BSU6WUX3P)}"
+DEPLOYMENT_TARGET="15.0"
+NM_TIMEOUT_SECONDS=900
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PATCH_SCRIPT="$SCRIPT_DIR/scripts/patch_unity_export.py"
 
-# Archivio per dispositivi iOS
-xcodebuild -project Unity-iPhone.xcodeproj archive \
- -scheme UnityFramework \
- -sdk iphoneos \
- -archivePath "$ARCHIVE_PATH/ios_devices.xcarchive" \
- BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
- SKIP_INSTALL=NO \
- DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
- DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=YES
+die() { echo "ERROR: $*" >&2; exit 1; }
+step() { echo; echo "==> $*"; }
 
-# # Archivio per simulatori iOS
-# xcodebuild -project Unity-iPhone.xcodeproj archive \
-#   -scheme UnityFramework \
-#   -sdk iphonesimulator \
-#   -archivePath "$ARCHIVE_PATH/ios_simulators.xcarchive" \
-#   BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
-#   SKIP_INSTALL=NO
+[ $# -eq 2 ] || die "usage: $0 <device-export(.zip|dir)> <simulator-export(.zip|dir)>"
+DEVICE_INPUT="$1"
+SIM_INPUT="$2"
+[ -e "$DEVICE_INPUT" ] || die "not found: $DEVICE_INPUT"
+[ -e "$SIM_INPUT" ] || die "not found: $SIM_INPUT"
+for identity in "$SIGN_IDENTITY" "$DEV_SIGN_IDENTITY"; do
+  security find-identity -v -p codesigning | grep -qF "$identity" \
+    || die "signing identity not found in keychain: $identity"
+done
 
-# Creazione del framework universale (xcframework)
+EXPORT_PATH="$SCRIPT_DIR/export/$(date +"%d%m%Y_%H%M")"
+WORK="$EXPORT_PATH/work"
+[ ! -e "$EXPORT_PATH" ] || die "$EXPORT_PATH already exists"
+mkdir -p "$WORK"
+
+# Copies/extracts an export into $WORK/<name> and prints the project directory.
+prepare_export() {
+  local input="$1" name="$2"
+  local dest="$WORK/$name"
+  mkdir -p "$dest"
+  if [ -d "$input" ]; then
+    ditto "$input" "$dest"
+  else
+    ditto -x -k "$input" "$dest"
+  fi
+  local proj
+  proj="$(find "$dest" -maxdepth 2 -name Unity-iPhone.xcodeproj -type d | head -n 1)"
+  [ -n "$proj" ] || die "Unity-iPhone.xcodeproj not found in $input"
+  dirname "$proj"
+}
+
+archive() { # <project-dir> <sdk> <archive-path> [extra xcodebuild settings...]
+  local dir="$1" sdk="$2" archive_path="$3"; shift 3
+  ( cd "$dir" && xcodebuild -project Unity-iPhone.xcodeproj archive \
+      -scheme UnityFramework \
+      -sdk "$sdk" \
+      -archivePath "$archive_path" \
+      -derivedDataPath "$WORK/DerivedData-$sdk" \
+      BUILD_LIBRARY_FOR_DISTRIBUTION=YES \
+      SKIP_INSTALL=NO \
+      IPHONEOS_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" \
+      DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
+      DWARF_DSYM_FILE_SHOULD_ACCOMPANY_PRODUCT=YES \
+      "$@" ) || die "xcodebuild archive failed for $sdk"
+}
+
+add_private_modulemap() { # <archive-path>
+  local modules="$1/Products/Library/Frameworks/UnityFramework.framework/Modules"
+  mkdir -p "$modules"
+  cat > "$modules/module.private.modulemap" <<'EOF'
+explicit module UnityFramework.Private {
+    header "UnityAppController+NativeCommunication_v3.h"
+    export *
+}
+EOF
+}
+
+step "Preparing exports"
+DEVICE_DIR="$(prepare_export "$DEVICE_INPUT" device)"
+SIM_DIR="$(prepare_export "$SIM_INPUT" simulator)"
+
+step "Patching exports"
+python3 -I "$PATCH_SCRIPT" "$DEVICE_DIR" || die "patch failed (device)"
+python3 -I "$PATCH_SCRIPT" "$SIM_DIR" --simulator || die "patch failed (simulator)"
+
+DEVICE_ARCHIVE="$EXPORT_PATH/archive/ios_devices.xcarchive"
+SIM_ARCHIVE="$EXPORT_PATH/archive/ios_simulators.xcarchive"
+
+step "Archive: device"
+archive "$DEVICE_DIR" iphoneos "$DEVICE_ARCHIVE"
+add_private_modulemap "$DEVICE_ARCHIVE"
+
+step "Archive: simulator (arm64 only)"
+archive "$SIM_DIR" iphonesimulator "$SIM_ARCHIVE" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO
+add_private_modulemap "$SIM_ARCHIVE"
+
+DEVICE_FW="$DEVICE_ARCHIVE/Products/Library/Frameworks/UnityFramework.framework"
+SIM_FW="$SIM_ARCHIVE/Products/Library/Frameworks/UnityFramework.framework"
+XCFW="$EXPORT_PATH/UnityFramework.xcframework"
+ZIP="$EXPORT_PATH/UnityFramework.xcframework.zip"
+
+step "Creating xcframework"
 xcodebuild -create-xcframework \
-  -framework "$ARCHIVE_PATH/ios_devices.xcarchive/Products/Library/Frameworks/UnityFramework.framework" \
-  -output "$EXPORT_PATH/UnityFramework.xcframework"
+  -framework "$DEVICE_FW" \
+  -framework "$SIM_FW" \
+  -output "$XCFW" || die "create-xcframework failed"
 
-#  -framework "$ARCHIVE_PATH/ios_simulators.xcarchive/Products/Library/Frameworks/UnityFramework.framework" \
+# Debug symbols: device only (the simulator dSYM is ~720 MB).
+cp -R "$DEVICE_ARCHIVE/dSYMs/UnityFramework.framework.dSYM" \
+      "$XCFW/ios-arm64/UnityFramework.framework.dSYM"
 
-# Includo i simboli di debug nella cartella del framework
-cp -R "$ARCHIVE_PATH/ios_devices.xcarchive/dSYMs/UnityFramework.framework.dSYM" \
-      "$EXPORT_PATH/UnityFramework.xcframework/ios-arm64/UnityFramework.framework.dSYM"
+step "Validating"
+DEVICE_SLICE="$XCFW/ios-arm64/UnityFramework.framework"
+SIM_SLICE="$XCFW/ios-arm64-simulator/UnityFramework.framework"
+[ -d "$DEVICE_SLICE" ] && [ -d "$SIM_SLICE" ] || die "unexpected xcframework slices: $(ls "$XCFW")"
 
-# Firma del framework
-codesign --force --sign "6BD0C33B1CD18BDFC1167582664B37394A995DCC" --timestamp=none --deep "$EXPORT_PATH/UnityFramework.xcframework"
+check_slice() { # <slice> <expected platform>
+  local slice="$1" platform="$2" bin="$1/UnityFramework"
+  local info
+  info="$(vtool -show-build "$bin")"
+  echo "$info" | grep -q "platform $platform" || die "$slice: platform != $platform"
+  echo "$info" | grep -q "minos 15.0" || die "$slice: minos != 15.0"
+  [ "$(lipo -archs "$bin")" = "arm64" ] || die "$slice: archs != arm64 ($(lipo -archs "$bin"))"
+  [ -d "$slice/Data" ] || die "$slice: missing Data"
+  [ -f "$slice/Modules/module.private.modulemap" ] || die "$slice: missing module.private.modulemap"
+  [ -f "$slice/Headers/UnityAppController+NativeCommunication_v3.h" ] \
+    || die "$slice: missing UnityAppController+NativeCommunication_v3.h"
+  echo "ok: $slice"
+}
+check_slice "$DEVICE_SLICE" IOS
+check_slice "$SIM_SLICE" IOSSIMULATOR
 
-# Compressione del framework
-ditto -c -k --sequesterRsrc --keepParent $EXPORT_PATH/UnityFramework.xcframework $EXPORT_PATH/UnityFramework.xcframework.zip
+echo "Checking exported symbols of simulator slice (nm is slow, timeout ${NM_TIMEOUT_SECONDS}s)..."
+EXPORTED="$WORK/exported-symbols.txt"
+perl -e 'alarm shift; exec @ARGV' "$NM_TIMEOUT_SECONDS" nm -gU "$SIM_SLICE/UnityFramework" \
+  | awk 'NF >= 3 { print $3 }' | sort -u > "$EXPORTED" || die "nm failed or timed out"
+EXPECTED="$WORK/expected-symbols.txt"
+grep '^_' "$SIM_DIR/Libraries/il2cpp-symbols.txt" | sort -u > "$EXPECTED"
+MISSING="$(comm -23 "$EXPECTED" "$EXPORTED")"
+[ -z "$MISSING" ] || die "symbols not exported by simulator slice:"$'\n'"$MISSING"
+echo "ok: all $(wc -l < "$EXPECTED" | tr -d ' ') symbols of il2cpp-symbols.txt (incl. 4 ObjC) are exported"
 
-# Checksum dello zip del framework
-swift package compute-checksum "$EXPORT_PATH/UnityFramework.xcframework.zip"
+step "Signing (device framework: $DEV_SIGN_IDENTITY, xcframework: $SIGN_IDENTITY)"
+codesign --force --sign "$DEV_SIGN_IDENTITY" --timestamp=none "$DEVICE_SLICE"
+codesign --force --sign "$SIGN_IDENTITY" --timestamp=none --deep "$XCFW"
+codesign --verify --deep --strict "$XCFW" || die "codesign verify failed"
+
+step "Zipping and checksum"
+ditto -c -k --sequesterRsrc --keepParent "$XCFW" "$ZIP"
+CHECKSUM="$(swift package compute-checksum "$ZIP")"
+
+echo
+echo "xcframework: $XCFW"
+echo "zip:         $ZIP ($(du -h "$ZIP" | cut -f1))"
+echo "checksum:    $CHECKSUM"

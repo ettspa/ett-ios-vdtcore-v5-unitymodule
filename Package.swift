@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "VDTUnity",
         platforms: [
-            .iOS(.v14),
+            .iOS(.v15),
         ],
     products: [
         .library(
@@ -19,8 +19,8 @@ let package = Package(
             dependencies: ["UnityFramework"]
         ),
         .binaryTarget(name: "UnityFramework",
-                      url: "https://github.com/ettspa/ett-ios-vdtcore-v5-unitymodule/releases/download/5.2.1/UnityFramework.xcframework.zip",
-                      checksum: "c1630114e1ed5a0c620b742e4dc8e6caa571927b01e62d531fc6599adb6c3cca"),
+                      url: "https://github.com/ettspa/ett-ios-vdtcore-v5-unitymodule/releases/download/5.3.0/UnityFramework.xcframework.zip",
+                      checksum: "2e96c3c6f9c61326dd2666933cab9cc3b237df568d16dedce56d466e2575494e"),
 
     ]
 )
